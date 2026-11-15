@@ -168,6 +168,7 @@
         .excel-table tbody tr td:first-child { border-right: 2px solid var(--border-color); font-weight: bold; }
 
         .bg-header { background-color: var(--excel-header); font-weight: bold; }
+        #mainGrid table tbody tr:first-child td:nth-child(3) { width: 450px !important; }
         .row-light { background-color: var(--row-light); }
         .row-dark { background-color: var(--row-dark); }
         .track-themed .bg-header, .track-themed .track-header-cell { background-color: var(--track-header-color); color: var(--track-font-color); }
@@ -1916,13 +1917,7 @@
         }
 
         function getKeyboardShortcutsMarkup() {
-            return `
-                <span class="status-shortcuts" aria-label="Keyboard shortcuts">
-                    <span class="status-shortcut-item"><kbd class="status-shortcut-key"><svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></kbd>Up arrow = Previous Version</span>
-                    <span class="status-shortcut-item"><kbd class="status-shortcut-key"><svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></kbd>Down arrow = Next Version</span>
-                    <span class="status-shortcut-item"><kbd class="status-shortcut-key"><svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg></kbd>Left arrow = Previous Episode Page</span>
-                    <span class="status-shortcut-item"><kbd class="status-shortcut-key"><svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></kbd>Right arrow = Next Episode Page</span>
-                </span>`;
+            return "";
         }
 
         function getTableNavigationMarkup(includeStatusPager = false) {
@@ -1963,10 +1958,10 @@
                         </tr>
                     </thead>
                     <tbody>
-                        <tr style="height: 30px;">
+                        <tr style="height: 48px;">
                             <td class="row-header track-header-cell"></td>
                             <td colspan="3" class="bg-header" style="text-align: left; padding-left: 12px;">Programme No: <span class="programme-detail-value">${appData.programNo || ''}</span></td>
-                            <td colspan="3" class="bg-header" style="text-align: left; padding-left: 12px;">Programme Name: <span class="programme-detail-value">${appData.programName || ''}</span></td>
+                            <td colspan="3" class="bg-header" style="text-align: left; padding-left: 12px; width: 450px !important;">Programme Name: <span class="programme-detail-value">${appData.programName || ''}</span></td>
                             <td colspan="4" class="bg-header table-navigation-cell">${getTableNavigationMarkup(true)}</td>
                         </tr>
                         <tr>
