@@ -13,7 +13,8 @@ import uuid
 import webbrowser
 import subprocess
 from pathlib import Path
-from tkinter import Tk, messagebox
+from tkinter import Tk, Toplevel, Button, Entry, Label, messagebox
+from tkinter.ttk import Combobox
 
 from flask import Flask, jsonify, request, send_file
 
@@ -46,6 +47,7 @@ else:
     BUNDLE_DIR = EXE_DIR
 
 LOCK_FILE = EXE_DIR / "lockfile.lock"
+LOCK_HOLDER_INFO_FILE = EXE_DIR / "holder_info.lock"
 DATA_FILE = EXE_DIR / "data.json"
 TEMPLATE_HTML_FILE = BUNDLE_DIR / "index.html"
 BACKUP_DIR = EXE_DIR / "backup"
@@ -64,6 +66,10 @@ backup_slot_lock = threading.Lock()
 next_backup_slot = None
 next_backup_at = None
 workspace_ready = False
+
+current_user = ""
+current_status = "Audio Sync"
+lock_holder_info = {"user": "", "status": "", "pid": None}
 
 def now_ms():
     return int(time.time() * 1000)
@@ -124,6 +130,14 @@ def remove_lockfile_if_possible():
         pass
 
 
+def write_lock_holder_info(user, status):
+    try:
+        with open(LOCK_HOLDER_INFO_FILE, "w", encoding="utf-8") as holder_file:
+            holder_file.write(f"{os.getpid()}|{user}|{status}")
+    except OSError as exc:
+        print(f"[Lock holder info write failed] {exc}")
+
+
 def acquire_windows_mutex():
     try:
         import ctypes
@@ -158,7 +172,11 @@ def acquire_network_file_lock():
     while True:
         handle = None
         try:
-            handle = open(LOCK_FILE, "a+", encoding="utf-8")
+            if not LOCK_FILE.exists():
+                with open(LOCK_FILE, "w", encoding="utf-8") as lock_file:
+                    lock_file.write("0")
+            # 用 r+ 開啟（非 a+），才能靠 seek+write 覆寫而非 append
+            handle = open(LOCK_FILE, "r+", encoding="utf-8")
             if os.name == "nt":
                 if not msvcrt:
                     raise OSError("Windows file locking module is unavailable")
@@ -172,9 +190,12 @@ def acquire_network_file_lock():
                     raise OSError("File locking is unavailable")
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             handle.seek(0)
-            handle.write(f"{os.getpid()} ")
+            handle.write(f"{os.getpid()}|{current_user}|{current_status}")
             handle.flush()
             os.fsync(handle.fileno())
+            lock_holder_info["user"] = current_user
+            lock_holder_info["status"] = current_status
+            lock_holder_info["pid"] = os.getpid()
             return handle
         except (IOError, OSError):
             if handle:
@@ -227,6 +248,10 @@ def release_system_lock():
     release_network_file_lock(network_lock)
     close_windows_mutex(local_mutex)
     remove_lockfile_if_possible()
+    try:
+        LOCK_HOLDER_INFO_FILE.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 atexit.register(release_system_lock)
@@ -486,6 +511,104 @@ def popup_msg(title, message, err=False):
         messagebox.showinfo(title, message)
     root.destroy()
 
+def prompt_for_lock_holder():
+    """Simple login dialog: free-input user/machine no + status."""
+    holder = {"user": "", "status": "Audio Sync"}
+    root = Tk()
+    root.withdraw()
+    window = Toplevel(root)
+    window.title("Lock Holder Info")
+    window.geometry("360x150")
+    window.resizable(False, False)
+
+    user_label = Label(window, text="User / Machine No:")
+    user_label.pack(padx=10, pady=6)
+    user_entry = Entry(window, width=32)
+    user_entry.pack()
+
+    status_label = Label(window, text="Status:")
+    status_label.pack(padx=10, pady=4)
+    status_combo = Combobox(window, values=["Audio Sync", "DI-CG", "Editing", "Dubbing"], state="readonly")
+    status_combo.current(0)
+    status_combo.pack(pady=4)
+
+    result_holder = {}
+
+    def on_ok():
+        result_holder["user"] = user_entry.get().strip()
+        result_holder["status"] = status_combo.get()
+        window.destroy()
+
+    def on_cancel():
+        window.destroy()
+
+    Button(window, text="OK", command=on_ok).pack(pady=8)
+    Button(window, text="Cancel", command=on_cancel).pack(pady=6)
+    root.wait_window(window)
+    return result_holder
+
+
+def read_lock_holder_info_with_retry():
+    deadline = time.monotonic() + 5
+    while True:
+        holder_info = read_lock_holder_info()
+        if holder_info.get("user") or holder_info.get("pid"):
+            return holder_info
+        if time.monotonic() >= deadline:
+            return holder_info
+        time.sleep(0.25)
+
+
+def read_lock_holder_info():
+    try:
+        content = LOCK_HOLDER_INFO_FILE.read_text(encoding="utf-8").strip()
+        parts = content.split("|")
+        return {
+            "user": parts[1] if len(parts) > 1 else "",
+            "status": parts[2] if len(parts) > 2 else "Audio Sync",
+            "pid": int(parts[0]) if parts[0].isdigit() else None,
+        }
+    except Exception:
+        return {"user": "", "status": "Audio Sync", "pid": None}
+
+
+def show_lock_conflict_dialog(holder_info):
+    actions = []
+
+    root = Tk()
+    root.withdraw()
+    window = Toplevel(root)
+    window.title("System in use")
+    window.geometry("420x180")
+    window.resizable(False, False)
+
+    display_user = holder_info.get("user") or ""
+    display_status = holder_info.get("status") or "Audio Sync"
+    if not display_user and holder_info.get("pid"):
+        display_user = f"PID {holder_info.get('pid')}"
+    display_user = display_user or "Unknown user"
+    holder_pid = holder_info.get("pid")
+    message_label = Label(window, text=f"{display_user or holder_pid}正在登入")
+    message_label.pack(padx=12, pady=8)
+    status_label = Label(window, text=f"Status: {display_status}")
+    status_label.pack(padx=12, pady=4)
+    notice_label = Label(window, text="請聯絡有關同事跟進")
+    notice_label.pack(padx=12, pady=8)
+
+    def on_exit():
+        actions.append("exit")
+        window.destroy()
+
+    exit_button = Button(window, text="Exit", command=on_exit)
+    exit_button.pack(padx=60, pady=16)
+    exit_button.config(font=("Segoe UI", 11, "bold"))
+
+    window.deiconify()
+    root.update_idletasks()
+    root.update()
+    root.wait_window(window)
+    return actions[0] if actions else "exit"
+
 
 # ===================== API routes =====================
 @app.route("/")
@@ -594,8 +717,30 @@ def close_all():
 if __name__ == "__main__":
     try:
         if not acquire_system_lock():
-            popup_msg("System in use", "This programme folder is already being edited. Please try again later.", err=True)
-            sys.exit(0)
+            holder_info = read_lock_holder_info_with_retry()
+            action = show_lock_conflict_dialog(holder_info)
+            if action == "remote_save_and_exit":
+                release_system_lock()
+                threading.Thread(target=lambda: os._exit(0), daemon=True).start()
+                sys.exit(0)
+            os._exit(0)
+        else:
+            lock_holder = prompt_for_lock_holder()
+            current_user = lock_holder.get("user") or ""
+            current_status = lock_holder.get("status") or "Audio Sync"
+            if not current_user:
+                # 未強制輸入即自動離開,不進入主程式
+                release_system_lock()
+                threading.Thread(target=lambda: os._exit(0), daemon=True).start()
+                sys.exit(0)
+            lock_file_handle.seek(0)
+            lock_file_handle.write(f"{os.getpid()}|{current_user}|{current_status}")
+            lock_file_handle.flush()
+            os.fsync(lock_file_handle.fileno())
+            write_lock_holder_info(current_user, current_status)
+            lock_holder_info["user"] = current_user
+            lock_holder_info["status"] = current_status
+            lock_holder_info["pid"] = os.getpid()
         initialize_workspace()
         create_cyclic_backup(reason="startup")
         

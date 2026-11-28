@@ -7,11 +7,14 @@ TVB Programme Version Tracker: a single-programme digital file version tracker.
 - `index.html`: entire frontend (dark theme, inline vanilla JS, no framework/build step).
 - `Readme.txt`: packaging notes only.
 
+Note: working tree is not clean — `main.py` has uncommitted local changes and `__pycache__/` is untracked.
+
 ## Commands
 
 - Run: `python main.py` (requires `flask`).
 - Package Windows: `pyinstaller --noconfirm --clean --onedir --name ProgrammeTracker --add-data "index.html;." main.py`
 - Package macOS: `pyinstaller --noconfirm --clean --onedir --name ProgrammeTracker --add-data "index.html:." main.py`
+- No test suite, linter, type checker, CI, or task runner config exists in this repo.
 
 ## Backend (`main.py`)
 
@@ -22,11 +25,19 @@ TVB Programme Version Tracker: a single-programme digital file version tracker.
 - Restore: always creates a `pre_restore` backup before replacing data.
 - Server binds `127.0.0.1` only; frontend uses relative `/api/*` paths.
 
+## Single-instance lock (`main.py`)
+
+- Lock file: `lockfile.lock` next to the executable, content `{pid}|{user}|{status}`.
+- Startup flow: acquire → fail: conflict dialog (holder user + status, single enlarged `Exit` button, then end process via `os._exit(0)`) → success: login dialog (User/Machine No free text + Status readonly `Audio Sync / DI-CG / Editing / Dubbing`) → blank user forces exit → else write holder info back to lock file → continue to workspace init.
+- Lock acquire retries for 8s (poll every 0.25s); release removes the lock file.
+- Lock file handle must be opened without append mode (`r+`) so holder info overwrites cleanly. (`a+` appends and defeats seek+write overwrite.)
+
 ## Frontend (`index.html`)
 
 - Single HTML file with inline JS; no build step, framework, or bundler — reload the browser after edits.
 - Falls back to localStorage (`programme_tracker_data`) when backend is unreachable; view state key: `programme_tracker_view_state_<appData.id>`.
-- Keyboard: `Ctrl+S` save, `Ctrl+Q` save + exit, arrow keys switch version / episode page.
+- Keyboard: `Ctrl+S` save, `Ctrl+Q` save + exit, arrow keys switch version / episode page; shortcut hint table is currently disabled.
+- Exit (`⏻ Save and Exit` / `Ctrl+Q`): save via `/api/save`, then POST `/closeall` → `clean_and_exit` → release lock + `os._exit(0)`.
 
 ## Domain Rules
 
@@ -39,4 +50,5 @@ TVB Programme Version Tracker: a single-programme digital file version tracker.
 ## Verification
 
 - No test suite, linter, type checker, CI, or task runner config exists in this repo.
+- Quick syntax check: `python -m py_compile main.py`.
 - Verify changes manually by running the app and exercising the API flows above.
